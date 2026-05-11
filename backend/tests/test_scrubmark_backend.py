@@ -11,6 +11,7 @@ import zlib
 
 import pytest
 import requests
+from PIL import Image
 
 BASE_URL = os.environ["REACT_APP_BACKEND_URL"].rstrip("/")
 API = f"{BASE_URL}/api"
@@ -189,6 +190,75 @@ class TestShares:
         share_id = created_share["id"]
         r = requests.get(f"{API}/shares/{share_id}/file/middle", timeout=15)
         assert r.status_code == 400
+
+
+# ---------------- Phase 3: OG image + embed page ----------------
+class TestSharesOG:
+    @pytest.fixture(scope="class")
+    def og_share(self):
+        before = _tiny_png_bytes((255, 0, 0))
+        after = _tiny_png_bytes((0, 255, 0))
+        files = {
+            "before": ("before.png", before, "image/png"),
+            "after": ("after.png", after, "image/png"),
+        }
+        data = {"media_kind": "image", "title": "TEST_phase3_og"}
+        r = requests.post(f"{API}/shares", files=files, data=data, timeout=120)
+        if r.status_code == 503:
+            pytest.skip(f"Object storage unavailable: {r.text}")
+        assert r.status_code == 200, r.text[:400]
+        body = r.json()
+        return body
+
+    def test_create_share_returns_phase3_urls(self, og_share):
+        assert og_share.get("view_url") == f"/share/{og_share['id']}"
+        assert og_share.get("embed_url") == f"/api/shares/{og_share['id']}/embed"
+        assert og_share.get("og_url") == f"/api/shares/{og_share['id']}/og.png"
+
+    def test_get_share_includes_og_url(self, og_share):
+        sid = og_share["id"]
+        r = requests.get(f"{API}/shares/{sid}", timeout=15)
+        assert r.status_code == 200
+        rec = r.json()
+        assert rec.get("og_url") == f"/api/shares/{sid}/og.png"
+
+    def test_og_png_is_1200x630(self, og_share):
+        sid = og_share["id"]
+        r = requests.get(f"{API}/shares/{sid}/og.png", timeout=30)
+        assert r.status_code == 200
+        assert r.headers.get("content-type") == "image/png"
+        assert r.content[:8] == b"\x89PNG\r\n\x1a\n"
+        img = Image.open(io.BytesIO(r.content))
+        assert img.size == (1200, 630), f"Expected 1200x630, got {img.size}"
+
+    def test_embed_html_contains_og_and_twitter_meta(self, og_share):
+        sid = og_share["id"]
+        r = requests.get(f"{API}/shares/{sid}/embed", timeout=15)
+        assert r.status_code == 200
+        assert r.headers.get("content-type", "").startswith("text/html")
+        html = r.text
+        # OG tags
+        assert 'property="og:title"' in html
+        assert 'property="og:description"' in html
+        assert 'property="og:image"' in html
+        assert 'property="og:image:width" content="1200"' in html
+        assert 'property="og:image:height" content="630"' in html
+        # Twitter card
+        assert 'name="twitter:card" content="summary_large_image"' in html
+        # og:image must reference the og.png endpoint
+        assert f"/api/shares/{sid}/og.png" in html
+        # Redirect via meta refresh AND JS
+        assert 'http-equiv="refresh"' in html
+        assert f"/share/{sid}" in html
+        assert "window.location.replace" in html
+
+    def test_embed_for_unknown_share_returns_404(self):
+        r = requests.get(f"{API}/shares/__nope__/embed", timeout=15)
+        assert r.status_code == 404
+
+    def test_og_for_unknown_share_returns_404(self):
+        r = requests.get(f"{API}/shares/__nope__/og.png", timeout=15)
+        assert r.status_code == 404
 
 
 if __name__ == "__main__":

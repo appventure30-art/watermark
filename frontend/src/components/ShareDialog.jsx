@@ -48,8 +48,15 @@ export default function ShareDialog({
             if (title) fd.append("title", title);
             const resp = await axios.post(`${API}/shares`, fd);
             const id = resp.data.id;
-            const url = `${window.location.origin}/share/${id}`;
-            setResult({ id, url });
+            const viewUrl = `${window.location.origin}/share/${id}`;
+            const shareUrl =
+                resp.data.embed_url
+                    ? `${window.location.origin}${resp.data.embed_url}`
+                    : viewUrl;
+            const ogUrl = resp.data.og_url
+                ? `${window.location.origin}${resp.data.og_url}`
+                : null;
+            setResult({ id, url: shareUrl, viewUrl, ogUrl });
             toast.success("Share link created");
         } catch (e) {
             toast.error(
@@ -158,12 +165,26 @@ export default function ShareDialog({
                             <Button
                                 size="icon"
                                 className="bg-[#21262d] border border-[#30363d] hover:border-[#00d4ff]"
-                                onClick={() => window.open(result.url, "_blank")}
+                                onClick={() => window.open(result.viewUrl || result.url, "_blank")}
                                 data-testid="share-open"
                             >
                                 <ExternalLink size={14} />
                             </Button>
                         </div>
+                        <div className="text-[10px] font-mono uppercase tracking-widest text-[#8b949e]">
+                            Auto-unfurls on Twitter / Slack / WhatsApp with the
+                            preview below
+                        </div>
+                        {result.ogUrl && (
+                            <div className="rounded-md overflow-hidden border border-[#30363d] bg-[#0d1117]">
+                                <img
+                                    src={result.ogUrl}
+                                    alt="Open Graph preview"
+                                    className="w-full h-auto block"
+                                    data-testid="share-og-preview"
+                                />
+                            </div>
+                        )}
                     </div>
                 )}
 
