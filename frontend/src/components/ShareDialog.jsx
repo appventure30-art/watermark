@@ -128,9 +128,28 @@ export default function ShareDialog({
                             <Button
                                 size="icon"
                                 className="bg-[#21262d] border border-[#30363d] hover:border-[#a8ff3e]"
-                                onClick={() => {
-                                    navigator.clipboard?.writeText(result.url);
-                                    toast.success("Copied");
+                                onClick={async () => {
+                                    try {
+                                        await navigator.clipboard?.writeText(result.url);
+                                        toast.success("Copied");
+                                    } catch {
+                                        // Fallback for sandboxed / non-secure contexts
+                                        try {
+                                            const ta = document.createElement("textarea");
+                                            ta.value = result.url;
+                                            ta.style.position = "fixed";
+                                            ta.style.opacity = "0";
+                                            document.body.appendChild(ta);
+                                            ta.select();
+                                            document.execCommand("copy");
+                                            document.body.removeChild(ta);
+                                            toast.success("Copied");
+                                        } catch {
+                                            toast.error(
+                                                "Clipboard blocked — select the URL and copy manually."
+                                            );
+                                        }
+                                    }
                                 }}
                                 data-testid="share-copy"
                             >

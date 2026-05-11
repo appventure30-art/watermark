@@ -663,7 +663,9 @@ function Studio() {
 
     const canProcess =
         !!mediaSrc &&
-        ((removalMethod === "crop" && cropBox) || boxes.length > 0);
+        (batch.length > 1 ||
+            (removalMethod === "crop" && cropBox) ||
+            boxes.length > 0);
 
     const showBA =
         showCompare &&
