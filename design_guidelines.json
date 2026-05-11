@@ -1,0 +1,106 @@
+{
+  "theme": "Dark",
+  "archetype": "2 (Performance Pro) & 7 (Electric & Neon) Hybrid",
+  "domain": "Professional Video & Image Editor",
+  "colors": {
+    "background": {
+      "app": "#0d1117",
+      "sidebar": "#161b22",
+      "panel": "#21262d"
+    },
+    "brand": {
+      "primary": "#a8ff3e",
+      "primary_hover": "#baff66",
+      "secondary": "#00d4ff",
+      "secondary_hover": "#33ddff"
+    },
+    "text": {
+      "primary": "#ffffff",
+      "secondary": "#c9d1d9",
+      "muted": "#8b949e",
+      "inverse": "#000000"
+    },
+    "border": {
+      "default": "#30363d",
+      "focus": "#a8ff3e",
+      "active": "#00d4ff"
+    }
+  },
+  "typography": {
+    "fonts": {
+      "headings": "'Manrope', sans-serif",
+      "ui": "'Manrope', sans-serif",
+      "mono": "'JetBrains Mono', monospace"
+    },
+    "scale": {
+      "h1": "text-2xl font-bold tracking-tight",
+      "h2": "text-xl font-bold tracking-tight",
+      "h3": "text-lg font-semibold",
+      "body": "text-sm",
+      "small": "text-xs",
+      "data": "font-mono text-xs tracking-wider uppercase"
+    },
+    "rules": "No Inter. Use Manrope for clean UI, JetBrains Mono for all file info, timestamps, hex codes, and technical readouts."
+  },
+  "layout": {
+    "architecture": "3-Pane Control Room Grid",
+    "structure": {
+      "shell": "flex h-screen w-full bg-[#0d1117] text-white overflow-hidden selection:bg-[#a8ff3e] selection:text-black",
+      "left_sidebar": "w-72 flex-shrink-0 border-r border-[#30363d] bg-[#161b22] flex flex-col h-full overflow-y-auto",
+      "center_workspace": "flex-1 flex flex-col relative bg-[#0d1117] noise-bg overflow-hidden",
+      "right_sidebar": "w-72 flex-shrink-0 border-l border-[#30363d] bg-[#161b22] flex flex-col h-full overflow-y-auto"
+    },
+    "spacing": "Dense technical spacing. Padding p-4 for panels. Gap gap-2 or gap-4 for controls."
+  },
+  "visual_style": {
+    "border_radius": "Sharp to slight curves: use rounded-sm (2px) or rounded-md (4px) max. No heavy rounding.",
+    "shadows": "Remove all soft drop shadows. Use 1px inner strokes (ring-1 ring-inset ring-white/10) or ambient neon glow for active elements.",
+    "textures": "Apply a subtle SVG noise filter or CSS grain pattern over the #0d1117 center workspace background.",
+    "gradients": "FORBIDDEN on solid UI elements. Use flat solid colors for all buttons and panels.",
+    "animations": {
+      "transitions": "transition-all duration-200 ease-out",
+      "drag_over": "pulse-fast animation with solid #a8ff3e border",
+      "progress_bar": "shimmering highlight overlay moving left to right",
+      "slider_handle": "glowing drop-shadow-[0_0_12px_rgba(0,212,255,0.8)]"
+    }
+  },
+  "components": {
+    "buttons": {
+      "primary": "bg-[#a8ff3e] text-black font-semibold rounded-md px-4 py-2 hover:brightness-110 active:scale-[0.98]",
+      "secondary": "bg-[#21262d] border border-[#30363d] text-white rounded-md px-4 py-2 hover:border-[#8b949e]",
+      "danger": "bg-transparent border border-red-500/50 text-red-400 hover:bg-red-500/10"
+    },
+    "inputs": "bg-[#0d1117] border border-[#30363d] text-white focus:border-[#a8ff3e] focus:ring-1 focus:ring-[#a8ff3e] rounded-md px-3 py-2 font-mono text-xs",
+    "tabs": "flex p-1 bg-[#0d1117] border border-[#30363d] rounded-md. Active: bg-[#21262d] text-white. Inactive: text-[#8b949e] hover:text-white",
+    "slider": "Vertical line 2px solid #00d4ff. Handle is a solid circle bg-[#00d4ff] with glowing box-shadow.",
+    "bounding_box": "Absolute positioned div over canvas: border-2 border-dashed border-[#a8ff3e] bg-[#a8ff3e]/10 cursor-move"
+  },
+  "media": {
+    "demo_images": [
+      {
+        "category": "landscape_demo",
+        "url": "https://images.pexels.com/photos/15103188/pexels-photo-15103188.png?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "description": "Landscape for testing crop & reframe or watermark removal"
+      },
+      {
+        "category": "portrait_demo",
+        "url": "https://images.unsplash.com/photo-1615276884609-1257f43f28e2?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1MDV8MHwxfHNlYXJjaHwyfHxwb3J0cmFpdCUyMG5lb258ZW58MHx8fHwxNzc4NDk2NzMwfDA&ixlib=rb-4.1.0&q=85",
+        "description": "Portrait for testing inpainting"
+      }
+    ]
+  },
+  "data_testid_rules": [
+    "All interactive elements MUST have a data-testid attribute.",
+    "Format: kebab-case, role-based (e.g., upload-zone, btn-process, tab-inpainting, settings-replicate-key)."
+  ],
+  "instructions_to_main_agent": [
+    "Develop components using Javascript (.js/.jsx), NOT TypeScript (.tsx).",
+    "Install and use lucide-react for iconography.",
+    "Install and use framer-motion for smooth micro-animations (e.g., shimmering progress bar, drag-and-drop pulsing).",
+    "Use standard HTML canvas or specialized libraries (like react-konva if needed) for the bounding box drawing layer.",
+    "For the comparison slider, implement a custom React component using mouse/touch events that clips the 'after' image.",
+    "Integrate FFmpeg.wasm for video processing in a Web Worker to avoid blocking the main UI thread.",
+    "Ensure keyboard shortcuts (Space, Z, Esc) are bound via useEffect hooks with cleanup.",
+    "Do NOT use generic card borders; use the specified technical 'Control Room' grid layout."
+  ]
+}
