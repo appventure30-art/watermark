@@ -98,6 +98,12 @@ export default function App() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [settings.defaultRemoval, settings.defaultFormat]);
 
+    /* When the user switches to crop after a previous run, drop back to the
+     * raw canvas so the crop handles are reachable without a full reset. */
+    useEffect(() => {
+        if (removalMethod === "crop") setShowCompare(false);
+    }, [removalMethod]);
+
     /* ---------------- Upload helpers ---------------- */
 
     const loadFile = useCallback((file) => {
