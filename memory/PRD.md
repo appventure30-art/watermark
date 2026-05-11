@@ -5,38 +5,58 @@ Build a complete, production-ready Watermark Remover web application for images 
 
 ## Architecture
 - React (CRA + Craco) frontend, FastAPI backend, MongoDB.
-- Frontend does 100% of media processing client-side using Canvas API + MediaRecorder (no FFmpeg.wasm because COOP/COEP headers unavailable in preview env; MediaRecorder is universal).
-- Backend exposes `/api/url-proxy` to fetch remote URLs (CORS workaround), plus status/health endpoints.
-- Replicate AI inpainting is a direct client → api.replicate.com call using the user's API key from localStorage. If CORS/network blocks, browser inpainting is used automatically.
+- Frontend does media processing client-side using Canvas API + MediaRecorder. FFmpeg.wasm path skipped in favour of a server-side `/api/transcode` endpoint (real FFmpeg) for strict MP4/MOV/AVI output — works without COOP/COEP headers and produces standards-compliant containers.
+- Backend: `/api/url-proxy` (CORS fetch, SSRF-guarded), `/api/transcode` (FFmpeg re-encode webm → mp4/mov/avi/webm), `/api/shares` + `/api/shares/{id}` + `/api/shares/{id}/file/{side}` (Emergent object storage round-trip for shareable public viewer page), `/api/status`, `/api/health`.
+- Replicate AI inpainting: direct client → api.replicate.com with the user's localStorage key; auto-fallback to browser inpainting if CORS/network blocks.
+- Emergent object storage for share-page assets, MongoDB stores share records.
 
 ## User personas
 - Content creator removing logos/watermarks from images & short clips
-- Marketer/designer cleaning stock-media samples
+- Marketer/designer cleaning stock-media samples in batch
 
-## Core requirements
+## Core requirements (all shipped)
 - Drag & drop / file picker / URL input for image + video
-- Watermark reference upload (optional)
-- Smart detection (edge density grid + connected hotspots) + template matching when ref provided
-- Manual bounding box drawing
-- Three removal methods: inpainting (browser patch-fill or Replicate), masking (blur / pixelate / solid), crop & reframe
+- Watermark reference upload (optional) with single-frame and **multi-frame template-matched tracking** for video
+- Smart detection (edge density grid + connected hotspots) + template matching when reference provided
+- Manual bounding box drawing with drag-to-move and remove buttons
+- Three removal methods: inpainting (browser patch-fill or Replicate fallback), masking (blur / pixelate / solid), crop & reframe
 - Video: per-frame processing with MediaRecorder, progress UI (% / elapsed / ETA / fps), cancellable
+- Server-side FFmpeg transcoding to MP4 / MOV / AVI (auto-applied when user picks those formats)
 - Before/after slider for images, zoom controls, region overlay toggle
-- Image download in original/JPG/PNG/WEBP; video output in MP4/WEBM/MOV/AVI (MediaRecorder picks best supported codec)
+- Image download in original/JPG/PNG/WEBP
 - Settings dialog: Replicate API key, default removal/format, processing quality, clear data
 - Keyboard shortcuts: Space, Z, Esc
+- **Batch upload + queue**: pick multiple files, auto-detect per item, process sequentially, download each
+- **Share before/after** with public `/share/:id` viewer page, hosted on Emergent object storage. Includes "Made with ScrubMark" badge and a return CTA.
 
-## What's been implemented (2026-02 initial release)
-- All UI panels with full design-guideline styling (dark navy + lime accents, mono font, noise texture, dashed marching-ants boxes, glowing slider handle, shimmer progress bar)
-- Full image pipeline: upload → detect/draw → mask/inpaint/crop → before/after slider → download
-- Full video pipeline: upload → detect/draw → frame loop with MediaRecorder → progress UI → download
-- Replicate AI integration via direct fetch, with automatic fallback to browser inpainting on error
-- URL proxy backend route with 2GB cap
+## What's been implemented
+### 2026-02 initial release
+- 3-pane control room UI (left sidebar / workspace / right panel) per design guidelines
+- Full image + video pipelines (browser-side)
+- Replicate AI integration with auto-fallback
+- URL proxy backend route with 2 GB cap
 - Settings dialog persisted to localStorage
-- Keyboard shortcuts
-- Box undo stack
+- Keyboard shortcuts + box undo stack
+
+### 2026-02 phase 2
+- Server-side `/api/transcode` (FFmpeg) for strict MP4/MOV/AVI containers
+- Multi-frame template-matched watermark tracker (`buildVideoTracker`) — 8 keyframe samples with linear interpolation for moving watermarks
+- Batch upload + queue UI with per-item status, progress, and download
+- Share dialog + Emergent object storage uploads + `/share/:id` public viewer page (image slider + video side-by-side)
+- Clipboard fallback (execCommand textarea) for sandboxed/non-secure contexts
+- SSRF guard on URL proxy
 
 ## Prioritized backlog
-- P1: Optional FFmpeg.wasm path for stricter format compliance (when COOP/COEP available)
-- P1: Multi-frame template matching for moving watermarks
-- P2: Batch processing
-- P2: History / sessions stored in MongoDB
+- P2: Extract processCurrent/processImage/processVid/onProcessBatch into a `useProcessing` hook (App.js is ~830 lines)
+- P2: Backend `requests` → `httpx.AsyncClient` for the transcode/storage proxies (event-loop friendliness)
+- P2: Open Graph preview image for `/share/:id` so links unfurl nicely on social
+- P3: Multi-user share history and "my shares" page
+- P3: Streaming transcode (chunked upload) for files near the 500 MB cap
+
+## Test status
+- Backend pytest: 13/13 ✅
+- Frontend end-to-end (iteration_3): all targeted regressions ✅
+
+## Environment notes
+- `EMERGENT_LLM_KEY` set in `backend/.env` — required for object storage init at startup
+- `ffmpeg` binary installed via apt (Debian 5.1.8) — required for `/api/transcode`
