@@ -1,0 +1,37 @@
+{
+  "summary": "End-to-end test of ScrubMark MVP (backend + frontend). All 7 backend pytest cases pass; all major frontend flows (URL load, auto-detect, manual box draw, masking/inpainting/crop processing, before-after slider, zoom/overlay toggle, reset, keyboard shortcuts, settings persistence) pass. No console errors observed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Workspace after first processing", "issues": ["Switching to tab-method-crop after a processed blob exists keeps the Before/After slider visible instead of reverting to PreviewCanvas, so the crop-overlay handles are not reachable until btn-reset is pressed. Functional (crop still processes using existing cropBox state) but UX could be improved by hiding BA slider when user re-selects crop method or by exposing a toggle to switch back to canvas while keeping output."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_scrubmark_backend.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Consider auto-hiding BeforeAfterSlider (or showing PreviewCanvas) when user re-selects tab-method-crop after a processed blob exists, so crop-overlay corners are interactable without resetting."
+  ],
+  "critical_code_review_comments": [
+    "App.js (~580 lines) is approaching the 700-line guideline; consider splitting state hooks and processImage/processVid into custom hooks (e.g., useScrubMarkProcessing) for maintainability.",
+    "loadUrl falls back to mediaType='image' when content-type is missing and extension doesn't match a video pattern — this is a heuristic that could mislabel arbitrary binary blobs. Consider rejecting unknown content types with a toast instead of defaulting to image.",
+    "url-proxy uses requests (sync) inside an async FastAPI endpoint; under load this will block the event loop. Recommend switching to httpx.AsyncClient with streaming or running in a threadpool.",
+    "url-proxy ALLOWED_SCHEMES correctly blocks file:// and ftp://, but there is no SSRF protection against internal hosts (e.g., http://127.0.0.1, http://169.254.169.254, http://localhost). Add hostname allow/deny list before issuing the upstream request.",
+    "boxes undo stack effect pushes a snapshot on EVERY boxes update including the undo itself, which means pressing Z multiple times alternates rather than walking back the history. Acceptable for MVP but worth noting."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_scrubmark_backend.py"
+  ],
+  "success_rate": {"backend": "100% (7/7)", "frontend": "100% (all required flows)"},
+  "test_credentials": "N/A — app requires no authentication. Replicate key intentionally left empty to exercise browser-fallback inpaint path.",
+  "seed_data_creation": "Created one StatusCheck doc with client_name='TEST_scrubmark_client' via /api/status during testing.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend pytest file at /app/backend/tests/test_scrubmark_backend.py covers health, root, status round-trip, and url-proxy (success + scheme rejection + missing param). Re-run with: pytest /app/backend/tests/test_scrubmark_backend.py -v. Frontend external URL https://watermark-remover-157.preview.emergentagent.com. All interactive elements expose kebab-case data-testid attributes. Note that after a successful image processing the workspace area swaps from PreviewCanvas to BeforeAfterSlider (controlled by showBA), so further canvas-overlay drags/box-N selectors and crop-overlay are only present until btn-reset is pressed."
+}
