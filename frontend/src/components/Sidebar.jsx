@@ -44,6 +44,8 @@ export default function Sidebar({
     detecting,
     boxesCount,
     mediaType,
+    trackWatermark,
+    setTrackWatermark,
 }) {
     const fileRef = useRef(null);
     const wmRef = useRef(null);
@@ -101,14 +103,18 @@ export default function Sidebar({
                         <div className="text-[10px] text-[#8b949e] mt-1 font-mono">
                             JPG · PNG · MP4 · MOV · WEBM
                         </div>
+                        <div className="text-[10px] text-[#8b949e] mt-0.5 font-mono">
+                            Pick multiple files for batch
+                        </div>
                         <input
                             ref={fileRef}
                             type="file"
                             accept="image/*,video/*"
+                            multiple
                             className="hidden"
                             onChange={(e) => {
-                                const f = e.target.files?.[0];
-                                if (f) onFileUpload(f);
+                                const files = Array.from(e.target.files || []);
+                                if (files.length) onFileUpload(files);
                                 e.target.value = "";
                             }}
                             data-testid="file-input"
@@ -178,6 +184,21 @@ export default function Sidebar({
                             data-testid="wmref-input"
                         />
                     </div>
+                    {wmRefSrc && mediaType === "video" && (
+                        <div className="mt-3 flex items-center justify-between">
+                            <div>
+                                <div className="text-xs">Track across frames</div>
+                                <div className="text-[10px] text-[#8b949e]">
+                                    Re-match at 8 keyframes
+                                </div>
+                            </div>
+                            <Switch
+                                checked={!!trackWatermark}
+                                onCheckedChange={setTrackWatermark}
+                                data-testid="switch-track-watermark"
+                            />
+                        </div>
+                    )}
                 </Section>
 
                 <Section title="Detection mode">

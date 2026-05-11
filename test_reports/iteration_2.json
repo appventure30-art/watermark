@@ -1,0 +1,55 @@
+{
+  "summary": "Phase 2 e2e validation of ScrubMark (backend FFmpeg transcode + share + storage; frontend share/:id route, batch queue, track-watermark toggle, share dialog, backward-compat). 13/13 backend pytest cases pass. Frontend share end-to-end works (Emergent storage round-trip < 3s, share-url-input populated). Two real issues found: (1) share-copy raises an uncaught Clipboard permission error that surfaces a runtime overlay; (2) btn-process is disabled in batch mode when the first item has no manual box, even though onProcessBatch auto-detects per-item.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "ShareDialog (share-copy)",
+        "issue": "navigator.clipboard.writeText(...) rejects with NotAllowedError in this preview env. The promise is not caught, so it bubbles up as an 'Uncaught (in promise)' runtime error and the CRA red error overlay covers the whole UI, blocking any further interaction (e.g. btn-reset, btn-open-settings).",
+        "selector": "[data-testid='share-copy']",
+        "priority": "HIGH"
+      },
+      {
+        "component": "RightPanel btn-process / App.onProcess",
+        "issue": "When the user adds 2+ files via file-input (batch mode) and tries to click btn-process WITHOUT first drawing a box on item 0, the button is disabled because canProcess depends on boxes.length>0 || cropBox. However onProcessBatch auto-detects per item, so the disabled gate makes the documented batch flow unreachable unless user pre-selects Crop method or pre-draws a box. Either drop the gate when batch.length>1 (canProcess = canProcess || batch.length>1) or display a hint.",
+        "selector": "[data-testid='btn-process']",
+        "priority": "MEDIUM"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_scrubmark_backend.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "ShareDialog.jsx: wrap navigator.clipboard.writeText in try/catch (and/or use document.execCommand('copy') fallback) and surface a toast instead of throwing. Without this fix every share-copy click in non-secure / iframe contexts shows the dev error overlay.",
+    "App.js onProcess gating: allow Process when batch.length>1 even if no boxes are drawn (onProcessBatch already handles auto-detection). E.g. const canProcess = !!mediaSrc && (batch.length>1 || (removalMethod==='crop' && cropBox) || boxes.length>0).",
+    "Optional: backend storage.py uses sync `requests` inside async FastAPI endpoints (/transcode reads file then runs subprocess; /shares uploads/downloads via requests). Under load this blocks the event loop. Recommend httpx.AsyncClient or anyio.to_thread.run_sync for large file paths."
+  ],
+  "critical_code_review_comments": [
+    "share-copy clipboard call is unprotected (no try/catch). In production iframe / non-HTTPS contexts the Promise rejection becomes an Uncaught error and the CRA error overlay covers the UI. Affects the very feature being shipped.",
+    "Batch UX: btn-process gating ignores batch mode, making the published batch flow ('upload 2 files, click Process') non-functional out of the box.",
+    "backend/server.py /api/transcode loads entire upload via `await file.read()` and writes to temp file synchronously; consider streaming to disk and a 500MB streaming guard rather than reading first then checking len (already in memory).",
+    "storage.py session refresh logic on 403 is good, but `put_object` retry uses the *same* request body buffer — fine for bytes, but if data ever becomes an iterator this will silently fail.",
+    "/api/transcode subprocess uses libx264/libvpx-vp9/libopus/aac — confirm the ffmpeg build at runtime has these (current Debian ffmpeg 5.1.8 does; pinned image guarantee would be safer).",
+    "App.js is now ~830 lines and growing; same recommendation as iteration_1 — extract processCurrent/processImage/processVid/onProcessBatch into a useProcessing hook."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_scrubmark_backend.py"
+  ],
+  "success_rate": {
+    "backend": "100% (13/13 pytest)",
+    "frontend": "~85% — share viewer (valid+invalid), batch upload, batch processing (via Crop), share dialog end-to-end (Emergent storage), track-watermark toggle visibility, overlay toggle, reset, no init-time errors. Failing: share-copy raises uncaught Clipboard NotAllowedError. Batch-process via Mask method blocked by canProcess gate."
+  },
+  "test_credentials": "N/A",
+  "seed_data_creation": "Two shares created during testing: e0f9f1cf0734 (TEST_frontend_share via pytest pre-seed) and 1da9aedc5117 (TEST_pytest_share via in-browser ShareDialog).",
+  "retest_needed": true,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Run: pytest /app/backend/tests/test_scrubmark_backend.py -v (13 tests, includes /api/transcode webm->mp4 via tiny ffmpeg lavfi fixture in /tmp/scrubmark_test.webm, and full /api/shares round-trip with in-memory PNG bytes). Frontend public URL at REACT_APP_BACKEND_URL. Verified testids: file-input, url-input, url-load-btn, tab-method-{inpainting,masking,crop}, tab-detect-{auto,manual}, canvas-overlay, box-N, btn-process, btn-download, btn-reset, btn-share, share-title-input, share-submit, share-url-input, share-copy, share-slider, share-video-{before,after}, share-home-link, share-try-it, share-error, batch-queue, batch-item-N, batch-download-N, batch-remove-N, switch-track-watermark, wmref-input, format-select. NOTE: BatchQueue does NOT expose a per-item batch-status-N testid — read status from the item text instead. NOTE: btn-process is disabled when boxes=0 and method!=crop even in batch mode — current workaround is to switch to Crop method before clicking Process for batch tests.",
+  "rca of the issue": "share-copy bug RCA: ShareDialog.jsx calls navigator.clipboard.writeText(url) but doesn't catch the returned Promise. In sandboxed/iframe/non-secure contexts the browser rejects with NotAllowedError, which bubbles to window.onunhandledrejection and CRA's webpack-dev-server overlay displays the error full-screen. Repro: open share dialog, click share-submit, click share-copy → red 'Uncaught runtime errors:' overlay appears. Fix: replace `navigator.clipboard.writeText(url)` with `try { await navigator.clipboard.writeText(url); toast.success('Copied'); } catch { /* fallback to document.execCommand('copy') on a hidden textarea, or just show the url */ }`."
+}

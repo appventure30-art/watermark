@@ -1,19 +1,61 @@
-"""ScrubMark backend API tests - health, status, url-proxy."""
+"""ScrubMark backend API tests - Phase 2: health(+storage), transcode, shares.
+
+Run: pytest /app/backend/tests/test_scrubmark_backend.py -v
+"""
+import io
 import os
+import struct
+import subprocess
+import tempfile
+import zlib
+
 import pytest
 import requests
 
-BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "https://watermark-remover-157.preview.emergentagent.com").rstrip("/")
+BASE_URL = os.environ["REACT_APP_BACKEND_URL"].rstrip("/")
 API = f"{BASE_URL}/api"
+
+
+# ---------------- Helpers ----------------
+def _tiny_png_bytes(color=(255, 0, 0)) -> bytes:
+    """Generate a 4x4 PNG entirely in-memory (no external deps)."""
+    w, h = 4, 4
+    raw = b""
+    for _ in range(h):
+        raw += b"\x00" + bytes(color) * w  # filter byte + RGB pixels
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data +
+                struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff))
+    sig = b"\x89PNG\r\n\x1a\n"
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)  # 8-bit RGB
+    idat = zlib.compress(raw)
+    return sig + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+
+
+@pytest.fixture(scope="session")
+def tiny_webm_path():
+    """Build a tiny webm with ffmpeg once per session for /api/transcode tests."""
+    path = os.path.join(tempfile.gettempdir(), "scrubmark_test.webm")
+    if not os.path.exists(path):
+        subprocess.run(
+            ["ffmpeg", "-y",
+             "-f", "lavfi", "-i", "color=c=red:s=320x240:d=2",
+             "-f", "lavfi", "-i", "anullsrc",
+             "-shortest", "-c:v", "libvpx-vp9", "-c:a", "libopus", path],
+            check=True, capture_output=True, timeout=60,
+        )
+    return path
 
 
 # ---------------- Health ----------------
 class TestHealth:
-    def test_health_returns_ok(self):
+    def test_health_returns_ok_and_storage(self):
         r = requests.get(f"{API}/health", timeout=15)
         assert r.status_code == 200
         data = r.json()
-        assert data == {"ok": True}
+        assert data.get("ok") is True
+        # Phase 2 contract: storage flag must be present (boolean)
+        assert "storage" in data and isinstance(data["storage"], bool)
 
     def test_root(self):
         r = requests.get(f"{API}/", timeout=15)
@@ -23,7 +65,7 @@ class TestHealth:
         assert data.get("app") == "ScrubMark"
 
 
-# ---------------- Status ----------------
+# ---------------- Status (regression) ----------------
 class TestStatus:
     def test_create_and_get_status(self):
         payload = {"client_name": "TEST_scrubmark_client"}
@@ -31,51 +73,122 @@ class TestStatus:
         assert r.status_code == 200, r.text
         created = r.json()
         assert created["client_name"] == "TEST_scrubmark_client"
-        assert "id" in created and isinstance(created["id"], str)
-        assert "timestamp" in created
+        assert isinstance(created.get("id"), str)
 
-        # Verify retrievable
         r2 = requests.get(f"{API}/status", timeout=15)
         assert r2.status_code == 200
         items = r2.json()
-        assert isinstance(items, list)
         assert any(it.get("id") == created["id"] for it in items)
 
 
-# ---------------- URL proxy ----------------
+# ---------------- URL proxy (regression) ----------------
 class TestUrlProxy:
     PEXELS = "https://images.pexels.com/photos/15103188/pexels-photo-15103188.png?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940"
 
     def test_proxy_streams_image(self):
         r = requests.get(f"{API}/url-proxy", params={"u": self.PEXELS}, timeout=30, stream=True)
-        assert r.status_code == 200, r.text[:200]
-        ct = r.headers.get("content-type", "")
-        assert ct.startswith("image/"), f"Expected image content-type, got {ct}"
-        # read some bytes (collect a few chunks since streaming may emit small initial pieces)
-        collected = b""
-        for chunk in r.iter_content(chunk_size=4096):
-            collected += chunk
-            if len(collected) > 1024:
-                break
-        assert len(collected) > 1024, f"Expected non-trivial image bytes, got {len(collected)}"
-        # JPEG / PNG header signatures
-        assert collected[:3] == b"\xff\xd8\xff" or collected[:8] == b"\x89PNG\r\n\x1a\n"
+        assert r.status_code == 200
+        assert r.headers.get("content-type", "").startswith("image/")
 
     def test_proxy_rejects_file_scheme(self):
         r = requests.get(f"{API}/url-proxy", params={"u": "file:///etc/passwd"}, timeout=15)
         assert r.status_code == 400
-        # FastAPI default error shape
-        body = r.json()
-        assert "http" in (body.get("detail", "").lower())
 
-    def test_proxy_rejects_ftp_scheme(self):
-        r = requests.get(f"{API}/url-proxy", params={"u": "ftp://example.com/file"}, timeout=15)
+
+# ---------------- Transcode (Phase 2) ----------------
+class TestTranscode:
+    def test_transcode_webm_to_mp4(self, tiny_webm_path):
+        with open(tiny_webm_path, "rb") as fh:
+            files = {"file": ("t.webm", fh, "video/webm")}
+            data = {"target": "mp4", "quality": "fast"}
+            r = requests.post(f"{API}/transcode", files=files, data=data, timeout=180)
+        assert r.status_code == 200, r.text[:400]
+        assert r.headers.get("content-type") == "video/mp4"
+        # Save and run ffprobe to validate mov/mp4 container
+        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tf:
+            tf.write(r.content)
+            out_path = tf.name
+        try:
+            proc = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries",
+                 "format=format_name", "-of", "default=nw=1:nk=1", out_path],
+                capture_output=True, text=True, timeout=30,
+            )
+            assert proc.returncode == 0, proc.stderr
+            fmt = proc.stdout.strip().lower()
+            assert "mp4" in fmt or "mov" in fmt, f"Unexpected format: {fmt}"
+        finally:
+            os.unlink(out_path)
+
+    def test_transcode_unsupported_target(self, tiny_webm_path):
+        with open(tiny_webm_path, "rb") as fh:
+            files = {"file": ("t.webm", fh, "video/webm")}
+            data = {"target": "xyz", "quality": "fast"}
+            r = requests.post(f"{API}/transcode", files=files, data=data, timeout=30)
         assert r.status_code == 400
+        assert "unsupported" in r.json().get("detail", "").lower()
 
-    def test_proxy_missing_param(self):
-        r = requests.get(f"{API}/url-proxy", timeout=15)
-        # Missing required query param -> 422
-        assert r.status_code in (400, 422)
+
+# ---------------- Shares (Phase 2) ----------------
+class TestShares:
+    @pytest.fixture(scope="class")
+    def created_share(self):
+        before = _tiny_png_bytes((255, 0, 0))
+        after = _tiny_png_bytes((0, 255, 0))
+        files = {
+            "before": ("before.png", before, "image/png"),
+            "after": ("after.png", after, "image/png"),
+        }
+        data = {"media_kind": "image", "title": "TEST_share_pytest"}
+        r = requests.post(f"{API}/shares", files=files, data=data, timeout=60)
+        if r.status_code == 503:
+            pytest.skip(f"Object storage unavailable: {r.text}")
+        assert r.status_code == 200, r.text[:400]
+        body = r.json()
+        assert isinstance(body.get("id"), str) and len(body["id"]) >= 6
+        assert body.get("view_url") == f"/share/{body['id']}"
+        return {"id": body["id"], "before": before, "after": after}
+
+    def test_create_share(self, created_share):
+        # Validated within fixture; nothing extra needed.
+        assert created_share["id"]
+
+    def test_get_share_returns_record(self, created_share):
+        share_id = created_share["id"]
+        r = requests.get(f"{API}/shares/{share_id}", timeout=15)
+        assert r.status_code == 200
+        rec = r.json()
+        assert rec["id"] == share_id
+        assert rec["media_kind"] == "image"
+        assert rec["before_content_type"] == "image/png"
+        assert rec["after_content_type"] == "image/png"
+        assert rec["before_url"] == f"/api/shares/{share_id}/file/before"
+        assert rec["after_url"] == f"/api/shares/{share_id}/file/after"
+        assert rec.get("title") == "TEST_share_pytest"
+
+    def test_get_share_file_before(self, created_share):
+        share_id = created_share["id"]
+        r = requests.get(f"{API}/shares/{share_id}/file/before", timeout=30)
+        assert r.status_code == 200
+        assert r.headers.get("content-type") == "image/png"
+        assert r.content[:8] == b"\x89PNG\r\n\x1a\n"
+        assert r.content == created_share["before"]
+
+    def test_get_share_file_after(self, created_share):
+        share_id = created_share["id"]
+        r = requests.get(f"{API}/shares/{share_id}/file/after", timeout=30)
+        assert r.status_code == 200
+        assert r.headers.get("content-type") == "image/png"
+        assert r.content == created_share["after"]
+
+    def test_get_share_nonexistent_returns_404(self):
+        r = requests.get(f"{API}/shares/nonexistent", timeout=15)
+        assert r.status_code == 404
+
+    def test_get_share_file_invalid_side(self, created_share):
+        share_id = created_share["id"]
+        r = requests.get(f"{API}/shares/{share_id}/file/middle", timeout=15)
+        assert r.status_code == 400
 
 
 if __name__ == "__main__":

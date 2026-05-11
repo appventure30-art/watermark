@@ -1,11 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import "@/App.css";
 import { Toaster, toast } from "sonner";
+import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { Share2 } from "lucide-react";
+import { Button } from "./components/ui/button";
 import Sidebar from "./components/Sidebar";
 import PreviewCanvas from "./components/PreviewCanvas";
 import RightPanel from "./components/RightPanel";
 import SettingsDialog from "./components/SettingsDialog";
 import BeforeAfterSlider from "./components/BeforeAfterSlider";
+import ShareDialog from "./components/ShareDialog";
+import BatchQueue from "./components/BatchQueue";
+import SharePage from "./components/SharePage";
 import {
     detectWatermarkRegions,
     templateMatch,
@@ -17,6 +23,8 @@ import {
 } from "./lib/imageProcessing";
 import { processVideo } from "./lib/videoProcessor";
 import { inpaintWithReplicate, buildMaskDataUrl } from "./lib/replicate";
+import { buildVideoTracker } from "./lib/tracker";
+import { transcodeOnServer } from "./lib/api";
 
 const DEFAULT_SETTINGS = {
     replicateKey: "",
@@ -40,6 +48,17 @@ function loadSettings() {
 }
 
 export default function App() {
+    return (
+        <BrowserRouter>
+            <Routes>
+                <Route path="/share/:id" element={<SharePage />} />
+                <Route path="*" element={<Studio />} />
+            </Routes>
+        </BrowserRouter>
+    );
+}
+
+function Studio() {
     /* Settings */
     const [settings, setSettingsState] = useState(loadSettings);
     const [settingsOpen, setSettingsOpen] = useState(false);
@@ -89,6 +108,13 @@ export default function App() {
     const [processedBlob, setProcessedBlob] = useState(null);
     const [processedUrl, setProcessedUrl] = useState(null);
     const cancelRef = useRef(null);
+
+    /* Share + batch + tracker */
+    const [shareOpen, setShareOpen] = useState(false);
+    const [trackWatermark, setTrackWatermark] = useState(false);
+    const trackerRef = useRef(null);
+    const [batch, setBatch] = useState([]); // [{id,name,kind,file,status,progress,blob,outName}]
+    const [activeBatch, setActiveBatch] = useState(0);
     const undoRef = useRef([]); // box undo stack
 
     /* Sync settings -> defaults when loaded */
@@ -106,7 +132,7 @@ export default function App() {
 
     /* ---------------- Upload helpers ---------------- */
 
-    const loadFile = useCallback((file) => {
+    const loadOne = useCallback((file) => {
         if (!file) return;
         if (file.size > 2 * 1024 * 1024 * 1024) {
             toast.error("File exceeds 2 GB. Refusing to load.");
@@ -129,8 +155,46 @@ export default function App() {
         setCropBox(null);
         setProcessedBlob(null);
         setProcessedUrl(null);
-        toast.success(`${type.toUpperCase()} loaded`);
+        trackerRef.current = null;
     }, []);
+
+    /* Accepts a File or an Array<File>. >1 file → enters batch mode. */
+    const loadFile = useCallback(
+        (input) => {
+            const files = Array.isArray(input) ? input : [input];
+            const valid = files.filter(
+                (f) =>
+                    f &&
+                    (f.type.startsWith("image") || f.type.startsWith("video")) &&
+                    f.size <= 2 * 1024 * 1024 * 1024,
+            );
+            if (!valid.length) {
+                toast.error("No supported files in selection.");
+                return;
+            }
+            loadOne(valid[0]);
+            if (valid.length === 1) {
+                setBatch([]);
+                setActiveBatch(0);
+                toast.success(`${valid[0].type.split("/")[0].toUpperCase()} loaded`);
+            } else {
+                setBatch(
+                    valid.map((f, i) => ({
+                        id: `${Date.now()}-${i}`,
+                        file: f,
+                        name: f.name,
+                        kind: f.type.startsWith("video") ? "video" : "image",
+                        status: i === 0 ? "active" : "pending",
+                        progress: null,
+                        blob: null,
+                    })),
+                );
+                setActiveBatch(0);
+                toast.success(`${valid.length} files queued for batch`);
+            }
+        },
+        [loadOne],
+    );
 
     const loadUrl = useCallback(
         async (url) => {
@@ -318,9 +382,34 @@ export default function App() {
         cancelRef.current = controller;
         const useBoxes = boxes;
 
+        // Optional: build a multi-frame tracker for moving watermarks
+        let tracker = trackerRef.current;
+        if (trackWatermark && wmRefSrc && !tracker) {
+            try {
+                toast.message("Sampling frames to track watermark…");
+                const refImg = await loadImageFromSrc(wmRefSrc);
+                const refCanvas = canvasFromImage(refImg);
+                tracker = await buildVideoTracker({
+                    videoEl: v,
+                    templateCanvas: refCanvas,
+                    samples: 8,
+                });
+                trackerRef.current = tracker;
+                if (tracker) {
+                    toast.success(
+                        `Tracker built (${tracker.samples.length} keyframes)`,
+                    );
+                }
+            } catch (e) {
+                toast.warning(`Tracker failed: ${e.message}`);
+            }
+        }
+
         const applyFrame = (ctx, canvas) => {
+            const activeBoxes = tracker
+                ? tracker.getBoxAt(v.currentTime)
+                : useBoxes;
             if (removalMethod === "crop") {
-                // Draw a black border outside crop box (videos can't be cropped here)
                 ctx.save();
                 ctx.fillStyle = "#000";
                 ctx.beginPath();
@@ -330,9 +419,9 @@ export default function App() {
                 ctx.fill("evenodd");
                 ctx.restore();
             } else if (removalMethod === "masking") {
-                applyMask(canvas, useBoxes, maskOpts);
+                applyMask(canvas, activeBoxes, maskOpts);
             } else if (removalMethod === "inpainting") {
-                browserInpaint(canvas, useBoxes, "fast");
+                browserInpaint(canvas, activeBoxes, "fast");
             }
         };
 
@@ -344,10 +433,127 @@ export default function App() {
             onProgress: setProgress,
             signal: controller.signal,
         });
+
+        // Server-side transcode if user asked for MP4 / MOV / AVI and the
+        // browser produced WEBM.
+        const wantsContainer = ["mp4", "mov", "avi"].includes(outputFormat);
+        const browserIsWebm = blob.type.includes("webm");
+        if (wantsContainer && browserIsWebm) {
+            try {
+                toast.message(`Transcoding to ${outputFormat.toUpperCase()}…`);
+                const out = await transcodeOnServer(
+                    blob,
+                    outputFormat,
+                    settings.quality,
+                );
+                return out;
+            } catch (e) {
+                toast.warning(
+                    `Server transcode failed — keeping WEBM. (${e.message})`,
+                );
+            }
+        }
         return blob;
-    }, [boxes, removalMethod, cropBox, outputFormat, settings.quality, maskOpts]);
+    }, [
+        boxes,
+        removalMethod,
+        cropBox,
+        outputFormat,
+        settings.quality,
+        maskOpts,
+        trackWatermark,
+        wmRefSrc,
+    ]);
+
+    const onCancel = useCallback(() => {
+        cancelRef.current?.abort();
+        toast.info("Cancelled");
+    }, []);
+
+    /* Reset tracker when watermark reference or active media changes */
+    useEffect(() => {
+        trackerRef.current = null;
+    }, [wmRefSrc, mediaSrc]);
+
+    /* Single-item processing wrapper used by both single + batch flows */
+    const processCurrent = useCallback(async () => {
+        const blob =
+            mediaType === "image" ? await processImage() : await processVid();
+        const url = URL.createObjectURL(blob);
+        if (processedUrl) URL.revokeObjectURL(processedUrl);
+        setProcessedBlob(blob);
+        setProcessedUrl(url);
+        return blob;
+    }, [mediaType, processImage, processVid, processedUrl]);
+
+    /* Batch processing — auto-detects watermark per file then applies the
+     * currently selected removal method. Manual boxes are NOT carried across
+     * items because they don't make sense for different images. */
+    const onProcessBatch = useCallback(async () => {
+        if (batch.length < 2) return;
+        setProcessing(true);
+        try {
+            for (let i = 0; i < batch.length; i++) {
+                setActiveBatch(i);
+                setBatch((cur) =>
+                    cur.map((it, j) =>
+                        j === i ? { ...it, status: "processing" } : it,
+                    ),
+                );
+                const item = batch[i];
+                loadOne(item.file);
+                await new Promise((r) => setTimeout(r, 600));
+                try {
+                    let detected = [];
+                    if (item.kind === "image") {
+                        const img = await loadImageFromSrc(
+                            URL.createObjectURL(item.file),
+                        );
+                        const c = canvasFromImage(img);
+                        if (wmRefSrc) {
+                            const ref = await loadImageFromSrc(wmRefSrc);
+                            detected = templateMatch(c, canvasFromImage(ref), {
+                                maxRegions: 1,
+                            });
+                        }
+                        if (!detected.length)
+                            detected = detectWatermarkRegions(c, 3);
+                    }
+                    setBoxes(detected);
+                    setProgress({ ratio: 0, elapsed: 0, eta: 0, fps: 0 });
+                    const blob = await processCurrent();
+                    setBatch((cur) =>
+                        cur.map((it, j) =>
+                            j === i
+                                ? {
+                                      ...it,
+                                      status: "done",
+                                      blob,
+                                  }
+                                : it,
+                        ),
+                    );
+                } catch (e) {
+                    setBatch((cur) =>
+                        cur.map((it, j) =>
+                            j === i
+                                ? { ...it, status: "error", error: e.message }
+                                : it,
+                        ),
+                    );
+                }
+            }
+            toast.success("Batch complete");
+        } finally {
+            setProcessing(false);
+        }
+    }, [batch, loadOne, processCurrent, wmRefSrc]);
 
     const onProcess = useCallback(async () => {
+        if (batch.length > 1) {
+            await onProcessBatch();
+            return;
+        }
         if (!mediaSrc) return;
         if (removalMethod !== "crop" && boxes.length === 0) {
             toast.error("No regions selected.");
@@ -356,12 +562,7 @@ export default function App() {
         setProcessing(true);
         setProgress({ ratio: 0, elapsed: 0, eta: 0, fps: 0 });
         try {
-            const blob =
-                mediaType === "image" ? await processImage() : await processVid();
-            const url = URL.createObjectURL(blob);
-            if (processedUrl) URL.revokeObjectURL(processedUrl);
-            setProcessedBlob(blob);
-            setProcessedUrl(url);
+            await processCurrent();
             toast.success("Processing complete");
         } catch (e) {
             if (e.message !== "Cancelled") toast.error(`Failed: ${e.message}`);
@@ -370,19 +571,27 @@ export default function App() {
             cancelRef.current = null;
         }
     }, [
+        batch.length,
+        onProcessBatch,
         mediaSrc,
-        mediaType,
         boxes,
         removalMethod,
-        processImage,
-        processVid,
-        processedUrl,
+        processCurrent,
     ]);
 
-    const onCancel = useCallback(() => {
-        cancelRef.current?.abort();
-        toast.info("Cancelled");
-    }, []);
+    const onBatchRemove = (i) =>
+        setBatch((cur) => cur.filter((_, j) => j !== i));
+
+    const onBatchDownload = (i) => {
+        const item = batch[i];
+        if (!item?.blob) return;
+        const url = URL.createObjectURL(item.blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = item.name.replace(/(\.[^.]+)$/, ".scrubmark$1");
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
 
     const onDownload = useCallback(() => {
         if (!processedBlob) return;
@@ -413,6 +622,9 @@ export default function App() {
         setProcessedUrl(null);
         setProgress(null);
         setWmRefSrc(null);
+        setBatch([]);
+        setActiveBatch(0);
+        trackerRef.current = null;
     }, [mediaSrc, processedUrl]);
 
     /* ---------------- Box undo (Z key) ---------------- */
@@ -511,6 +723,16 @@ export default function App() {
                             )}
                         </div>
                         <div className="flex items-center gap-3 font-mono text-[10px] tracking-wider text-[#8b949e]">
+                            {processedBlob && (
+                                <Button
+                                    size="sm"
+                                    className="h-7 px-3 bg-[#00d4ff] text-black hover:brightness-110 font-semibold"
+                                    onClick={() => setShareOpen(true)}
+                                    data-testid="btn-share"
+                                >
+                                    <Share2 size={12} className="mr-1" /> Share
+                                </Button>
+                            )}
                             <span>SPACE play/pause</span>
                             <span className="text-[#30363d]">·</span>
                             <span>Z undo</span>
@@ -518,6 +740,13 @@ export default function App() {
                             <span>ESC cancel</span>
                         </div>
                     </header>
+
+                    <BatchQueue
+                        items={batch}
+                        activeIndex={activeBatch}
+                        onRemove={onBatchRemove}
+                        onDownload={onBatchDownload}
+                    />
 
                     <div className="flex-1 relative overflow-hidden">
                         {showBA ? (
@@ -576,6 +805,14 @@ export default function App() {
                 onOpenChange={setSettingsOpen}
                 settings={settings}
                 setSettings={setSettings}
+            />
+
+            <ShareDialog
+                open={shareOpen}
+                onOpenChange={setShareOpen}
+                beforeSrc={mediaSrc}
+                afterBlob={processedBlob}
+                mediaKind={mediaType || "image"}
             />
         </div>
     );
