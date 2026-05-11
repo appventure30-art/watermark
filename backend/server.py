@@ -15,6 +15,7 @@ from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
+import html
 import requests
 import subprocess
 import tempfile
@@ -322,39 +323,45 @@ async def get_share_embed(share_id: str, request: Request):
     base = f"{fwd_proto}://{fwd_host}" if fwd_host else str(request.base_url).rstrip("/")
     og_url = f"{base}/api/shares/{share_id}/og.png" if rec.get("og_path") else ""
     page_url = f"{base}/share/{share_id}"
-    title = (rec.get("title") or "Watermark removed with ScrubMark").replace('"', "")
-    desc = "Created with ScrubMark — free, in-browser watermark remover."
-    html = f"""<!doctype html>
+    raw_title = rec.get("title") or "Watermark removed with ScrubMark"
+    title = html.escape(raw_title, quote=True)
+    desc = html.escape(
+        "Created with ScrubMark — free, in-browser watermark remover.",
+        quote=True,
+    )
+    og_url_safe = html.escape(og_url, quote=True)
+    page_url_safe = html.escape(page_url, quote=True)
+    html_body = f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="refresh" content="0; url={page_url}">
+<meta http-equiv="refresh" content="0; url={page_url_safe}">
 <title>{title}</title>
 <meta name="description" content="{desc}">
 <meta property="og:type" content="website">
 <meta property="og:title" content="{title}">
 <meta property="og:description" content="{desc}">
-<meta property="og:url" content="{page_url}">
-<meta property="og:image" content="{og_url}">
+<meta property="og:url" content="{page_url_safe}">
+<meta property="og:image" content="{og_url_safe}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:site_name" content="ScrubMark">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{title}">
 <meta name="twitter:description" content="{desc}">
-<meta name="twitter:image" content="{og_url}">
-<link rel="canonical" href="{page_url}">
+<meta name="twitter:image" content="{og_url_safe}">
+<link rel="canonical" href="{page_url_safe}">
 <style>body{{background:#0d1117;color:#fff;font-family:system-ui,sans-serif;margin:0;display:grid;place-items:center;height:100vh;}}a{{color:#a8ff3e;}}</style>
 </head>
 <body>
 <div>
   <p>Loading the ScrubMark preview…</p>
-  <p><a href="{page_url}">Open the viewer</a></p>
+  <p><a href="{page_url_safe}">Open the viewer</a></p>
 </div>
 <script>window.location.replace({page_url!r});</script>
 </body>
 </html>"""
-    return HTMLResponse(content=html, headers={"Cache-Control": "public, max-age=300"})
+    return HTMLResponse(content=html_body, headers={"Cache-Control": "public, max-age=300"})
 
 
 @api_router.get("/shares/{share_id}/file/{side}")

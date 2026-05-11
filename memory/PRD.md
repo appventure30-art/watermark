@@ -46,6 +46,12 @@ Build a complete, production-ready Watermark Remover web application for images 
 - Clipboard fallback (execCommand textarea) for sandboxed/non-secure contexts
 - SSRF guard on URL proxy
 
+### 2026-02 phase 3
+- **Auto-generated 1200×630 Open Graph composite** rendered with Pillow at share creation (uses ffmpeg's first frame for videos). Uploaded to object storage alongside the before/after.
+- `/api/shares/:id/og.png` — public CDN-cached endpoint serving the composite.
+- `/api/shares/:id/embed` — crawler-friendly HTML page with full `og:*` and `twitter:*` meta tags (uses `X-Forwarded-Host` so URLs resolve to the public origin). Humans get bounced to `/share/:id` via meta-refresh + JS. User-supplied titles are HTML-escaped to prevent injection.
+- ShareDialog now displays the embed URL (the social-shareable one) along with an inline OG preview thumbnail; the "Open" button still navigates to the React viewer.
+
 ## Prioritized backlog
 - P2: Extract processCurrent/processImage/processVid/onProcessBatch into a `useProcessing` hook (App.js is ~830 lines)
 - P2: Backend `requests` → `httpx.AsyncClient` for the transcode/storage proxies (event-loop friendliness)
