@@ -1,0 +1,33 @@
+{
+  "summary": "Phase 4 (per-share view analytics) verified end-to-end. Backend pytest now 27/27 green (19 baseline + 8 new TestSharesViews cases covering: initial views=0 + int, /embed increments by 1x3, /og.png increments by 1x2 → views=5, GET /api/shares/{id} does NOT increment (5x reads), file/{side} endpoints do NOT increment, nonexistent /embed and /og.png return 404 with no spurious records, fresh-share singular '1 view' pluralization). Frontend share-views-badge renders correctly with proper pluralization: singular '1 view' (after 1 embed hit) and plural '2 views' (after 2 embed hits), green pulsing dot indicator visible, zero console errors/warnings. Regression intact: share-slider, share-home-link, share-try-it all present; slider y=559 > title y=507 (slider below title).",
+  "backend_issues": { "critical": [], "minor": [] },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_scrubmark_backend.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "_bump_views() uses fire-and-forget try/except inside the same request — fine for analytics, but consider asyncio.create_task(_bump_views(...)) to avoid adding the $inc latency to the response. Acceptable for now since MongoDB $inc is sub-ms.",
+    "Race condition (non-blocking): if a share is deleted between find_one() and _bump_views(), $inc will be a no-op (matched=0) which is benign. Currently no delete endpoint exists so moot.",
+    "Carried-over from iteration_4: logger initialised at module bottom but referenced in create_share/_bump_views — still works by name-resolution-at-call-time but brittle. Move logger init above route definitions.",
+    "Carried-over: embed HTML still uses html.escape(quote=True) on title/desc (good now) — keep an eye on the JS string template `window.location.replace({page_url!r})` which uses Python repr; if a share_id ever contains a quote/backslash this would break. Currently share_id is uuid hex so safe."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_scrubmark_backend.py"
+  ],
+  "success_rate": {
+    "backend": "100% (27/27 pytest including 8 new Phase-4 cases: initial_views_is_zero, embed_increments_views_three_times, og_png_increments_views_two_more, get_share_does_not_increment_views, file_endpoints_do_not_increment_views, nonexistent_embed_returns_404_no_record_created, nonexistent_og_returns_404_no_record_created, single_view_for_pluralization)",
+    "frontend": "100% on Phase-4 share-views-badge (singular '1 view' verified on share 7efb34c720ae, plural '2 views' verified on share 9a51a6f78f83), zero console errors, slider/links regression intact"
+  },
+  "test_credentials": "N/A",
+  "seed_data_creation": "Created during Phase 4 testing: 2 fixture-class shares (TEST_phase4_views, TEST_phase4_singular pytest), 2 frontend shares (TEST_phase4_frontend_singular id=7efb34c720ae, TEST_phase4_frontend_plural id=9a51a6f78f83) — all TEST_ prefixed in MongoDB shares collection + object storage; safe to leave.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Phase 4 view-counter verified. New testid: share-views-badge (span inside SharePage footer row). Backend behaviour: only /api/shares/{id}/embed and /api/shares/{id}/og.png $inc views; GET /api/shares/{id} and /api/shares/{id}/file/{side} are read-only. GET /api/shares/{id} returns views as int (default 0). Pluralization: views===1 → '1 view', else '{n.toLocaleString()} views'. Pytest extended with TestSharesViews class. og.png Cache-Control changed to public,max-age=60 (was 86400) and embed is public,max-age=300 — these caches are upstream; pytest still sees fresh counts because each request is uncached (different cache keys / no CDN).",
+  "rca of the issue": "N/A — feature shipped correctly; only nits in critical_code_review_comments."
+}

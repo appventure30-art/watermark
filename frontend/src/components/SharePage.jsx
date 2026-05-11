@@ -99,9 +99,18 @@ export default function SharePage() {
                                 </figure>
                             </div>
                         )}
-                        <div className="font-mono text-[10px] text-[#8b949e] tracking-widest uppercase">
-                            Made with ScrubMark · {record.created_at?.slice(0, 10)}
-                        </div>
+                    <div className="font-mono text-[10px] text-[#8b949e] tracking-widest uppercase flex items-center gap-3">
+                        <span>Made with ScrubMark · {record.created_at?.slice(0, 10)}</span>
+                        {typeof record.views === "number" && (
+                            <span
+                                className="px-2 py-0.5 bg-[#161b22] border border-[#30363d] rounded-sm text-[#a8ff3e] flex items-center gap-1.5"
+                                data-testid="share-views-badge"
+                            >
+                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#a8ff3e] animate-pulse" />
+                                <span>{record.views.toLocaleString()} view{record.views === 1 ? "" : "s"}</span>
+                            </span>
+                        )}
+                    </div>
                     </div>
                 )}
             </main>

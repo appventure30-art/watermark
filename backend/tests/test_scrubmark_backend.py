@@ -261,5 +261,106 @@ class TestSharesOG:
         assert r.status_code == 404
 
 
+# ---------------- Phase 4: Per-share view analytics ----------------
+class TestSharesViews:
+    @pytest.fixture(scope="class")
+    def views_share(self):
+        before = _tiny_png_bytes((10, 20, 30))
+        after = _tiny_png_bytes((200, 210, 220))
+        files = {
+            "before": ("before.png", before, "image/png"),
+            "after": ("after.png", after, "image/png"),
+        }
+        data = {"media_kind": "image", "title": "TEST_phase4_views"}
+        r = requests.post(f"{API}/shares", files=files, data=data, timeout=120)
+        if r.status_code == 503:
+            pytest.skip(f"Object storage unavailable: {r.text}")
+        assert r.status_code == 200, r.text[:400]
+        return r.json()
+
+    def test_initial_views_is_zero(self, views_share):
+        sid = views_share["id"]
+        r = requests.get(f"{API}/shares/{sid}", timeout=15)
+        assert r.status_code == 200
+        rec = r.json()
+        assert "views" in rec, "Response missing 'views' field"
+        assert isinstance(rec["views"], int), f"views should be int, got {type(rec['views'])}"
+        assert rec["views"] == 0
+
+    def test_embed_increments_views_three_times(self, views_share):
+        sid = views_share["id"]
+        for _ in range(3):
+            r = requests.get(f"{API}/shares/{sid}/embed", timeout=15)
+            assert r.status_code == 200
+        # Verify count
+        r = requests.get(f"{API}/shares/{sid}", timeout=15)
+        assert r.status_code == 200
+        assert r.json()["views"] == 3
+
+    def test_og_png_increments_views_two_more(self, views_share):
+        sid = views_share["id"]
+        for _ in range(2):
+            r = requests.get(f"{API}/shares/{sid}/og.png", timeout=30)
+            assert r.status_code == 200
+        r = requests.get(f"{API}/shares/{sid}", timeout=15)
+        assert r.status_code == 200
+        assert r.json()["views"] == 5
+
+    def test_get_share_does_not_increment_views(self, views_share):
+        sid = views_share["id"]
+        # Read 5 times via the data endpoint
+        for _ in range(5):
+            r = requests.get(f"{API}/shares/{sid}", timeout=15)
+            assert r.status_code == 200
+        # Should still be 5
+        r = requests.get(f"{API}/shares/{sid}", timeout=15)
+        assert r.json()["views"] == 5
+
+    def test_file_endpoints_do_not_increment_views(self, views_share):
+        sid = views_share["id"]
+        for side in ("before", "after", "before", "after"):
+            r = requests.get(f"{API}/shares/{sid}/file/{side}", timeout=30)
+            assert r.status_code == 200
+        r = requests.get(f"{API}/shares/{sid}", timeout=15)
+        assert r.json()["views"] == 5
+
+    def test_nonexistent_embed_returns_404_no_record_created(self):
+        nope = "doesnotexist_xyz_999"
+        r = requests.get(f"{API}/shares/{nope}/embed", timeout=15)
+        assert r.status_code == 404
+        # Confirm no spurious record was created
+        r2 = requests.get(f"{API}/shares/{nope}", timeout=15)
+        assert r2.status_code == 404
+
+    def test_nonexistent_og_returns_404_no_record_created(self):
+        nope = "doesnotexist_og_999"
+        r = requests.get(f"{API}/shares/{nope}/og.png", timeout=15)
+        assert r.status_code == 404
+        r2 = requests.get(f"{API}/shares/{nope}", timeout=15)
+        assert r2.status_code == 404
+
+    def test_single_view_for_pluralization(self):
+        """Create a fresh share, hit embed once, verify views==1 (singular)."""
+        before = _tiny_png_bytes((1, 2, 3))
+        after = _tiny_png_bytes((4, 5, 6))
+        files = {
+            "before": ("before.png", before, "image/png"),
+            "after": ("after.png", after, "image/png"),
+        }
+        data = {"media_kind": "image", "title": "TEST_phase4_singular"}
+        r = requests.post(f"{API}/shares", files=files, data=data, timeout=120)
+        if r.status_code == 503:
+            pytest.skip(f"Object storage unavailable: {r.text}")
+        assert r.status_code == 200
+        sid = r.json()["id"]
+        # Hit embed once
+        r = requests.get(f"{API}/shares/{sid}/embed", timeout=15)
+        assert r.status_code == 200
+        # Verify views == 1
+        r = requests.get(f"{API}/shares/{sid}", timeout=15)
+        assert r.status_code == 200
+        assert r.json()["views"] == 1
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

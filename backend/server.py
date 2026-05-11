@@ -290,7 +290,18 @@ async def get_share(share_id: str):
     rec["before_url"] = f"/api/shares/{share_id}/file/before"
     rec["after_url"] = f"/api/shares/{share_id}/file/after"
     rec["og_url"] = f"/api/shares/{share_id}/og.png" if rec.get("og_path") else None
+    rec["views"] = int(rec.get("views") or 0)
     return rec
+
+
+async def _bump_views(share_id: str) -> None:
+    """Best-effort increment for analytics. Never fails the request."""
+    try:
+        await db.shares.update_one(
+            {"id": share_id}, {"$inc": {"views": 1}}
+        )
+    except Exception as e:
+        logger.warning("View bump failed for %s: %s", share_id, e)
 
 
 @api_router.get("/shares/{share_id}/og.png")
@@ -302,10 +313,11 @@ async def get_share_og(share_id: str):
         data, _ = get_object(rec["og_path"])
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Storage read failed: {e}") from e
+    await _bump_views(share_id)
     return Response(
         content=data,
         media_type="image/png",
-        headers={"Cache-Control": "public, max-age=86400"},
+        headers={"Cache-Control": "public, max-age=60"},
     )
 
 
@@ -314,6 +326,7 @@ async def get_share_embed(share_id: str, request: Request):
     rec = await db.shares.find_one({"id": share_id}, {"_id": 0})
     if not rec:
         raise HTTPException(status_code=404, detail="Share not found")
+    await _bump_views(share_id)
     # Prefer the public-facing host as seen by the original client (via the
     # ingress) so OG metadata points at a URL that crawlers can reach.
     fwd_proto = request.headers.get("x-forwarded-proto", "https")
