@@ -52,6 +52,11 @@ Build a complete, production-ready Watermark Remover web application for images 
 - `/api/shares/:id/embed` — crawler-friendly HTML page with full `og:*` and `twitter:*` meta tags (uses `X-Forwarded-Host` so URLs resolve to the public origin). Humans get bounced to `/share/:id` via meta-refresh + JS. User-supplied titles are HTML-escaped to prevent injection.
 - ShareDialog now displays the embed URL (the social-shareable one) along with an inline OG preview thumbnail; the "Open" button still navigates to the React viewer.
 
+### 2026-02 phase 4
+- **Per-share view analytics** — every fetch of `/api/shares/:id/embed` and `/api/shares/:id/og.png` `$inc`-s the `views` counter on the share record. `GET /api/shares/:id` returns the current count without incrementing.
+- **View badge** on `/share/:id` (`share-views-badge`) — lime pulsing dot + "{N} view(s)" with proper singular/plural.
+- Cache-Control on `og.png` reduced to 60 s so analytics remain useful without thrashing the backend.
+
 ## Prioritized backlog
 - P2: Extract processCurrent/processImage/processVid/onProcessBatch into a `useProcessing` hook (App.js is ~830 lines)
 - P2: Backend `requests` → `httpx.AsyncClient` for the transcode/storage proxies (event-loop friendliness)
