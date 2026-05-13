@@ -30,6 +30,11 @@ next-env.d.ts
 dist/
 dist
 
+# Local environment files
+*.env
+frontend/.env
+backend/.env
+
 # Environment files (comprehensive coverage)
 
 *token.json*
